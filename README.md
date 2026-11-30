@@ -24,6 +24,7 @@ All tables live in `workspace.default`. Every notebook in the diagram except `03
 ```
 .
 ├── analysis/                             # Analysis notebooks, run locally with DuckDB on the exported gold table
+│   └── eda_operational_and_discounts.ipynb  # Operational EDA, seasonality, channel wait times, discount depth, and item voids
 ├── resources/
 │   ├── jobs/
 │   │   └── daily_orchestration_job.yml   # Job definition: tasks, dependencies, retries, notifications, schedule

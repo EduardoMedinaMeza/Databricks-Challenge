@@ -7,3 +7,7 @@ __pycache__/
 eda/out/
 *.html
 !README.md
+data/
+*.parquet
+*.duckdb
+*.duckdb.wal
