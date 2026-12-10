@@ -1,0 +1,2067 @@
+{
+  "datasets": [
+    {
+      "name": "7acbd410",
+      "displayName": "d1_salud",
+      "queryLines": [
+        "SELECT CASE chequeo\n",
+        "         WHEN 'tickets_totales' THEN 'Total tickets'\n",
+        "         WHEN 'dias_sin_datos' THEN 'Days with no data (chain-wide)'\n",
+        "         WHEN 'pct_tickets_con_venta_cero_o_negativa' THEN 'Tickets with zero or negative sales'\n",
+        "         WHEN 'pct_tickets_con_mas_de_un_canal' THEN 'Tickets with more than one channel'\n",
+        "         WHEN 'pct_tickets_sin_canal' THEN 'Tickets with no channel'\n",
+        "         WHEN 'pct_venta_ajustada_a_neta' THEN 'Sales adjusted to net sales'\n",
+        "         WHEN 'tiendas_sin_cambio_de_regimen' THEN 'Stores with no tax-regime change'\n",
+        "         WHEN 'pct_dolares_de_lineas_negativas_sin_nombre_ultimo_mes' THEN 'Unnamed line-discount dollars, last month'\n",
+        "         ELSE chequeo END AS check_name,\n",
+        "       CASE WHEN chequeo LIKE 'pct%' THEN CONCAT(ROUND(valor * 100, 2), '%')\n",
+        "            ELSE FORMAT_NUMBER(valor, 0) END AS value,\n",
+        "       CASE chequeo\n",
+        "         WHEN 'tickets_totales' THEN 'Over 13 million'\n",
+        "         WHEN 'dias_sin_datos' THEN 'About 41 (known gaps)'\n",
+        "         WHEN 'pct_tickets_con_venta_cero_o_negativa' THEN 'About 1.6%'\n",
+        "         WHEN 'pct_tickets_con_mas_de_un_canal' THEN 'Zero'\n",
+        "         WHEN 'pct_tickets_sin_canal' THEN 'Zero'\n",
+        "         WHEN 'pct_venta_ajustada_a_neta' THEN 'Between 0.5% and 3% (almost all 2025)'\n",
+        "         WHEN 'tiendas_sin_cambio_de_regimen' THEN 'Four'\n",
+        "         WHEN 'pct_dolares_de_lineas_negativas_sin_nombre_ultimo_mes' THEN 'Near zero before July 2026; high since then (known limitation)'\n",
+        "         ELSE esperado END AS expected,\n",
+        "       CASE estado WHEN 'ok' THEN 'pass' WHEN 'conocido' THEN 'known limitation' ELSE 'review' END AS status\n",
+        "FROM workspace.default.mv_data_health;"
+      ]
+    },
+    {
+      "name": "d639ba7b",
+      "displayName": "d1_mensual",
+      "queryLines": [
+        "SELECT date_trunc('month', date)                              AS mes,\n",
+        "       COUNT(*)                                               AS tienda_dias,\n",
+        "       SUM(tickets)                                           AS tickets,\n",
+        "       SUM(venta)                                             AS venta,\n",
+        "       SUM(venta_neta)                                        AS venta_neta,\n",
+        "       SUM(descuento)                                         AS descuento,\n",
+        "       SUM(venta_neta) / SUM(tickets)                         AS ticket_promedio,\n",
+        "       SUM(descuento) / (SUM(venta_neta) + SUM(descuento))    AS descuento_sobre_bruto\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "WHERE date >= DATE '2025-03-01'\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1;"
+      ]
+    },
+    {
+      "name": "0455e6a8",
+      "displayName": "d1_canal_mensual",
+      "queryLines": [
+        "SELECT date_trunc('month', date)                               AS mes,\n",
+        "       SUM(tickets_propios)      / COUNT(*)                    AS tickets_propios_por_tienda_dia,\n",
+        "       SUM(tickets_marketplace)  / COUNT(*)                    AS tickets_marketplace_por_tienda_dia,\n",
+        "       SUM(venta_neta_propia)    / COUNT(*)                    AS venta_propia_por_tienda_dia,\n",
+        "       SUM(venta_neta_marketplace) / COUNT(*)                  AS venta_marketplace_por_tienda_dia\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1;\n"
+      ]
+    },
+    {
+      "name": "9d9a7d29",
+      "displayName": "d1_yoy_propio",
+      "queryLines": [
+        "WITH sm AS (\n",
+        "    SELECT store, date_trunc('month', date) AS mes, COUNT(*) AS dias, SUM(tickets_propios) AS t\n",
+        "    FROM workspace.default.gold_promo_store_day\n",
+        "    GROUP BY store, date_trunc('month', date)\n",
+        ")\n",
+        "SELECT cur.mes,\n",
+        "       SUM(cur.t)  / SUM(cur.dias)                             AS tickets_propios_actual,\n",
+        "       SUM(prev.t) / SUM(prev.dias)                            AS tickets_propios_anio_previo,\n",
+        "       (SUM(cur.t) / SUM(cur.dias)) / (SUM(prev.t) / SUM(prev.dias)) - 1 AS variacion_anual\n",
+        "FROM sm cur\n",
+        "JOIN sm prev ON prev.store = cur.store AND prev.mes = add_months(cur.mes, -12)\n",
+        "GROUP BY cur.mes\n",
+        "HAVING cur.mes >= DATE '2026-03-01'\n",
+        "ORDER BY cur.mes;"
+      ]
+    },
+    {
+      "name": "d7b97454",
+      "displayName": "d2_clases_mes",
+      "queryLines": [
+        "SELECT date_trunc('month', date)    AS mes,\n",
+        "       SUM(descuento_promocional)   AS descuento_promocional,\n",
+        "       SUM(descuento_mitad)         AS descuento_mitad,\n",
+        "       SUM(descuento_cortesia)      AS descuento_cortesia,\n",
+        "       SUM(descuento_otro)          AS descuento_otro,\n",
+        "       SUM(tickets_promocional)     AS tickets_promocional,\n",
+        "       SUM(tickets_mitad)           AS tickets_mitad,\n",
+        "       SUM(tickets_cortesia)        AS tickets_cortesia,\n",
+        "       SUM(tickets_otro)            AS tickets_otro,\n",
+        "       SUM(tickets_con_descuento) / SUM(tickets) AS pct_tickets_con_descuento\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "WHERE date >= DATE '2025-03-01'\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1;\n"
+      ]
+    },
+    {
+      "name": "ea5c77ee",
+      "displayName": "d2_mecanismo_mes",
+      "queryLines": [
+        "SELECT date_trunc('month', date)  AS mes,\n",
+        "       SUM(descuento_ticket)      AS descuento_ticket,\n",
+        "       SUM(descuento_lineas)      AS descuento_lineas\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "WHERE date >= DATE '2025-03-01'\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1;"
+      ]
+    },
+    {
+      "name": "b7088956",
+      "displayName": "d2_lineas_sin_nombre",
+      "queryLines": [
+        "SELECT date_trunc('month', date) AS mes,\n",
+        "       CASE WHEN mecanismo = '(sin nombre)' THEN 'Unnamed' ELSE 'Named product' END AS line_type,\n",
+        "       SUM(lineas)  AS lineas,\n",
+        "       SUM(dolares) AS dolares\n",
+        "FROM workspace.default.gold_lineas_negativas_store_day\n",
+        "WHERE date >= DATE '2025-03-01'\n",
+        "GROUP BY 1, 2\n",
+        "ORDER BY 1, 2;"
+      ]
+    },
+    {
+      "name": "c1d8832e",
+      "displayName": "d3_catalog",
+      "queryLines": [
+        "SELECT menu_item AS item,\n",
+        "       CASE tipo_promo WHEN 'caja_a_precio_fijo' THEN 'Fixed-price box'\n",
+        "                       WHEN 'descuento_por_linea' THEN 'Line discount'\n",
+        "                       ELSE 'New product' END AS promo_type,\n",
+        "       primer_dia AS first_day, ultimo_dia AS last_day, tiendas AS stores, tickets,\n",
+        "       pct_con_descuento AS pct_with_discount,\n",
+        "       venta_neta_prom AS avg_net_sales,\n",
+        "       descuento_prom_por_ticket AS avg_discount_per_ticket,\n",
+        "       nuevo_para_empatar_c25 AS breakeven_new_c25,\n",
+        "       nuevo_para_empatar_c30 AS breakeven_new_c30,\n",
+        "       nuevo_para_empatar_c35 AS breakeven_new_c35\n",
+        "FROM workspace.default.gold_promo_catalog\n",
+        "ORDER BY tickets DESC;\n"
+      ]
+    },
+    {
+      "name": "6efde160",
+      "displayName": "d3_life",
+      "queryLines": [
+        "WITH top AS (\n",
+        "    SELECT menu_item FROM workspace.default.gold_promo_catalog\n",
+        "    WHERE menu_item <> 'Item Promo' AND menu_item NOT LIKE 'Bueno Burger Combo%'\n",
+        "    ORDER BY tickets DESC LIMIT 6\n",
+        ")\n",
+        "SELECT m.menu_item AS item, m.mes AS month, m.por_100_tickets AS per_100_tickets\n",
+        "FROM workspace.default.gold_promo_item_month m\n",
+        "JOIN top t ON t.menu_item = m.menu_item\n",
+        "WHERE m.tickets_con_producto >= 500\n",
+        "ORDER BY m.menu_item, m.mes;"
+      ]
+    },
+    {
+      "name": "e0b52c39",
+      "displayName": "d4_store",
+      "queryLines": [
+        "WITH s AS (\n",
+        "    SELECT store,\n",
+        "           SUM(descuento)  AS descuento,\n",
+        "           SUM(venta_neta) AS venta_neta,\n",
+        "           SUM(tickets)    AS tickets\n",
+        "    FROM workspace.default.gold_promo_store_day\n",
+        "    WHERE date >= DATE '2026-04-01'\n",
+        "    GROUP BY store\n",
+        ")\n",
+        "SELECT store, descuento, venta_neta, tickets,\n",
+        "       descuento / (venta_neta + descuento)                                  AS descuento_sobre_bruto,\n",
+        "       ROW_NUMBER() OVER (ORDER BY descuento DESC)                           AS rango,\n",
+        "       SUM(descuento) OVER (ORDER BY descuento DESC ROWS UNBOUNDED PRECEDING)\n",
+        "         / SUM(descuento) OVER ()                                            AS descuento_acumulado\n",
+        "FROM s\n",
+        "ORDER BY rango;\n",
+        "\n",
+        "-- d4_class_by_store: mezcla de clases de descuento por tienda en los últimos 6 meses\n",
+        "SELECT store,\n",
+        "       SUM(descuento_promocional) AS promocional,\n",
+        "       SUM(descuento_mitad)       AS mitad,\n",
+        "       SUM(descuento_cortesia)    AS cortesia,\n",
+        "       SUM(descuento_otro)        AS otro\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "WHERE date >= DATE '2026-04-01'\n",
+        "GROUP BY store\n",
+        "ORDER BY promocional + mitad + cortesia + otro DESC\n",
+        "LIMIT 30;"
+      ]
+    },
+    {
+      "name": "34bc5bdd",
+      "displayName": "d4_class_by_store",
+      "queryLines": [
+        "SELECT store,\n",
+        "       SUM(descuento_promocional) AS promocional,\n",
+        "       SUM(descuento_mitad)       AS mitad,\n",
+        "       SUM(descuento_cortesia)    AS cortesia,\n",
+        "       SUM(descuento_otro)        AS otro\n",
+        "FROM workspace.default.gold_promo_store_day\n",
+        "WHERE date >= DATE '2026-04-01'\n",
+        "GROUP BY store\n",
+        "ORDER BY promocional + mitad + cortesia + otro DESC\n",
+        "LIMIT 30;"
+      ]
+    },
+    {
+      "name": "d7153842",
+      "displayName": "d4_store_discount",
+      "queryLines": [
+        "WITH s AS (\n",
+        "    SELECT store,\n",
+        "           SUM(descuento)  AS descuento,\n",
+        "           SUM(venta_neta) AS venta_neta,\n",
+        "           SUM(tickets)    AS tickets\n",
+        "    FROM workspace.default.gold_promo_store_day\n",
+        "    WHERE date >= DATE '2026-04-01'\n",
+        "    GROUP BY store\n",
+        ")\n",
+        "SELECT store, descuento, venta_neta, tickets,\n",
+        "       descuento / (venta_neta + descuento)                                  AS descuento_sobre_bruto,\n",
+        "       ROW_NUMBER() OVER (ORDER BY descuento DESC)                           AS rango,\n",
+        "       SUM(descuento) OVER (ORDER BY descuento DESC ROWS UNBOUNDED PRECEDING)\n",
+        "         / SUM(descuento) OVER ()                                            AS descuento_acumulado\n",
+        "FROM s\n",
+        "ORDER BY rango;"
+      ]
+    },
+    {
+      "name": "fdf9af9f",
+      "displayName": "d5_decision",
+      "queryLines": [
+        "SELECT * FROM VALUES\n",
+        " ('Party Box (fixed-price box)', 'Keep / bring back', 'Demand barely reacts to the $6 to $7 price change; incrementality bounded at about 50%; strong second run Feb-Mar 2026'),\n",
+        " ('Q1 2025 chain-wide promotion', 'Do not repeat as is', 'About $0.45M cost; would need at least +3% traffic to pay off; no signal detected'),\n",
+        " ('Product LTOs (new items)', 'Keep, with a holdout', 'Low explicit discount (break-even 1.6% to 6.3%); the real risk is cannibalization'),\n",
+        " ('Item Promo', 'Remove', 'Pure discount; break-even would need +39.5% incremental demand'),\n",
+        " ('Unnamed line discounts', 'Control', 'Growing since July 2026 and cannot be tied to any promotion'),\n",
+        " ('Store 7584 (complimentary tickets)', 'Audit', 'Discount at 12.3% of gross sales, about 4.7 times the chain median'),\n",
+        " ('Marketplace vs own channel', 'Do not blame marketplace', 'Own-channel tickets -13.1% YoY; slope vs marketplace share not different from zero (R2 0.01)')\n",
+        "AS t(promotion, decision, evidence)"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "155e3f42",
+      "displayName": "Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "yoy_variacion_bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "9d9a7d29",
+                  "fields": [
+                    {
+                      "name": "variacion_anual",
+                      "expression": "`variacion_anual`"
+                    },
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Own-channel traffic is down 13% per store vs. a year ago"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "variacion_anual",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Change vs. same month of 2025"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true,
+                  "text": {
+                    "fieldName": "variacion_anual",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "venta_neta_line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "d639ba7b",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "venta_neta",
+                      "expression": "`venta_neta`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Net sales by month",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "venta_neta",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Net sales"
+                  },
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative",
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    }
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "descuento_bruto_line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "d639ba7b",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "descuento_sobre_bruto",
+                      "expression": "`descuento_sobre_bruto`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Discounts grew from 1.9% to 3.1% of gross sales between Dec 2025 and Sep 2026",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "descuento_sobre_bruto",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Discounts as % of gross sales"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative",
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    }
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "canal_tickets_line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0455e6a8",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "tickets_propios_por_tienda_dia",
+                      "expression": "`tickets_propios_por_tienda_dia`"
+                    },
+                    {
+                      "name": "tickets_marketplace_por_tienda_dia",
+                      "expression": "`tickets_marketplace_por_tienda_dia`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Marketplace tickets start in late 2025 and reach about 15 per store-day"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688",
+                  "#009688"
+                ],
+                "linePatterns": [
+                  "solid",
+                  "dashed"
+                ]
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Tickets per store-day"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "tickets_propios_por_tienda_dia",
+                      "displayName": "Own-channel"
+                    },
+                    {
+                      "fieldName": "tickets_marketplace_por_tienda_dia",
+                      "displayName": "Marketplace"
+                    }
+                  ],
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "data_health_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "7acbd410",
+                  "fields": [
+                    {
+                      "name": "check_name",
+                      "expression": "`check_name`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "`value`"
+                    },
+                    {
+                      "name": "expected",
+                      "expression": "`expected`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Data health checks: 7 pass, 1 known limitation",
+                  "fields": []
+                }
+              },
+              "headerStyle": {
+                "foreground": "#009688"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "check_name",
+                    "displayName": "Check"
+                  },
+                  {
+                    "fieldName": "value",
+                    "displayName": "Value"
+                  },
+                  {
+                    "fieldName": "expected",
+                    "displayName": "Expected"
+                  },
+                  {
+                    "fieldName": "status",
+                    "displayName": "Status"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 15,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "series_note",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "Series start in March 2025 (January and February 2025 are partial or ramp-up). September 2026 runs through the 27th."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 21,
+            "width": 12,
+            "height": 1
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "0a903ee2",
+      "displayName": "Cost of discounting",
+      "layout": [
+        {
+          "widget": {
+            "name": "series_note",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "Series start in March 2025. September 2026 runs through the 27th."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 15,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "clases_descuento_stack",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "d7b97454",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "sum(descuento_promocional)",
+                      "expression": "SUM(`descuento_promocional`)"
+                    },
+                    {
+                      "name": "sum(descuento_mitad)",
+                      "expression": "SUM(`descuento_mitad`)"
+                    },
+                    {
+                      "name": "sum(descuento_cortesia)",
+                      "expression": "SUM(`descuento_cortesia`)"
+                    },
+                    {
+                      "name": "sum(descuento_otro)",
+                      "expression": "SUM(`descuento_otro`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Complimentary tickets cost as much as promotions: about 43% of discount dollars each (Apr-Sep 2026)"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688",
+                  "#FFC107",
+                  "#FF7F50",
+                  "#9E9E9E"
+                ],
+                "layout": "stack"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Discount dollars"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(descuento_promocional)",
+                      "displayName": "Promotional"
+                    },
+                    {
+                      "fieldName": "sum(descuento_mitad)",
+                      "displayName": "Half-price"
+                    },
+                    {
+                      "fieldName": "sum(descuento_cortesia)",
+                      "displayName": "Complimentary"
+                    },
+                    {
+                      "fieldName": "sum(descuento_otro)",
+                      "displayName": "Other"
+                    }
+                  ],
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "mecanismo_descuento_stack",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ea5c77ee",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "sum(descuento_ticket)",
+                      "expression": "SUM(`descuento_ticket`)"
+                    },
+                    {
+                      "name": "sum(descuento_lineas)",
+                      "expression": "SUM(`descuento_lineas`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Line-level discounts barely existed before December 2025 and are now about a quarter of discount dollars"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688",
+                  "#4DB6AC"
+                ],
+                "layout": "stack"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Discount dollars"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(descuento_ticket)",
+                      "displayName": "Ticket-level"
+                    },
+                    {
+                      "fieldName": "sum(descuento_lineas)",
+                      "displayName": "Line-level"
+                    }
+                  ],
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "lineas_nombre_stack",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b7088956",
+                  "fields": [
+                    {
+                      "name": "line_type",
+                      "expression": "`line_type`"
+                    },
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "sum(dolares)",
+                      "expression": "SUM(`dolares`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Since July 2026, line discounts no longer carry a product name",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "layout": "stack"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(dolares)",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Line-discount dollars"
+                  },
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "line_type",
+                  "format": {
+                    "mappings": [
+                      {
+                        "alias": "Named product",
+                        "value": "con nombre"
+                      },
+                      {
+                        "alias": "Unnamed",
+                        "value": "sin nombre"
+                      }
+                    ],
+                    "type": "alias"
+                  },
+                  "legend": {
+                    "title": "Line type"
+                  },
+                  "scale": {
+                    "mappings": [
+                      {
+                        "color": "#009688",
+                        "value": "Named product"
+                      },
+                      {
+                        "color": "#FF7F50",
+                        "value": "Unnamed"
+                      }
+                    ],
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 12,
+            "height": 5
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "409ceb6c",
+      "displayName": "Promo Catalog",
+      "layout": [
+        {
+          "widget": {
+            "name": "breakeven_c30_bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "c1d8832e",
+                  "fields": [
+                    {
+                      "name": "max(breakeven_new_c30)",
+                      "expression": "MAX(`breakeven_new_c30`)"
+                    },
+                    {
+                      "name": "item",
+                      "expression": "`item`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`tickets` >= 10000"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Product promos break even if 2-6% of their tickets are new sales; the pure-discount Item Promo needs 40% (30% cost)",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "max(breakeven_new_c30)",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Required share of new sales"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "item",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Item"
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true,
+                  "text": {
+                    "fieldName": "max(breakeven_new_c30)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "promo_take_rate_line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "6efde160",
+                  "fields": [
+                    {
+                      "name": "item",
+                      "expression": "`item`"
+                    },
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "avg(per_100_tickets)",
+                      "expression": "AVG(`per_100_tickets`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Promo take rates fade within two to four months of launch; only the $6 Party Box came back strong (Feb-Mar 2026)"
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Month"
+                  },
+                  "format": {
+                    "date": "locale-short-month",
+                    "time": "none",
+                    "type": "date-time"
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(per_100_tickets)",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Tickets per 100 store tickets"
+                  },
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "item",
+                  "legend": {
+                    "title": "Product"
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "promo_catalog_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "c1d8832e",
+                  "fields": [
+                    {
+                      "name": "item",
+                      "expression": "`item`"
+                    },
+                    {
+                      "name": "promo_type",
+                      "expression": "`promo_type`"
+                    },
+                    {
+                      "name": "first_day",
+                      "expression": "`first_day`"
+                    },
+                    {
+                      "name": "last_day",
+                      "expression": "`last_day`"
+                    },
+                    {
+                      "name": "stores",
+                      "expression": "`stores`"
+                    },
+                    {
+                      "name": "tickets",
+                      "expression": "`tickets`"
+                    },
+                    {
+                      "name": "pct_with_discount",
+                      "expression": "`pct_with_discount`"
+                    },
+                    {
+                      "name": "avg_net_sales",
+                      "expression": "`avg_net_sales`"
+                    },
+                    {
+                      "name": "avg_discount_per_ticket",
+                      "expression": "`avg_discount_per_ticket`"
+                    },
+                    {
+                      "name": "breakeven_new_c25",
+                      "expression": "`breakeven_new_c25`"
+                    },
+                    {
+                      "name": "breakeven_new_c30",
+                      "expression": "`breakeven_new_c30`"
+                    },
+                    {
+                      "name": "breakeven_new_c35",
+                      "expression": "`breakeven_new_c35`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Promotional catalog"
+              },
+              "headerStyle": {
+                "foreground": "#009688"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "item",
+                    "displayName": "Item"
+                  },
+                  {
+                    "fieldName": "promo_type",
+                    "displayName": "Promo type"
+                  },
+                  {
+                    "fieldName": "first_day",
+                    "format": {
+                      "date": "year-month-day",
+                      "leadingZeros": true,
+                      "type": "date"
+                    },
+                    "displayName": "First day"
+                  },
+                  {
+                    "fieldName": "last_day",
+                    "format": {
+                      "date": "year-month-day",
+                      "leadingZeros": true,
+                      "type": "date"
+                    },
+                    "displayName": "Last day"
+                  },
+                  {
+                    "fieldName": "stores",
+                    "format": {
+                      "abbreviation": "none",
+                      "hideGroupSeparator": false,
+                      "type": "number-plain"
+                    },
+                    "displayName": "Stores"
+                  },
+                  {
+                    "fieldName": "tickets",
+                    "format": {
+                      "abbreviation": "none",
+                      "type": "number-plain"
+                    },
+                    "displayName": "Tickets"
+                  },
+                  {
+                    "fieldName": "pct_with_discount",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "displayName": "% with discount"
+                  },
+                  {
+                    "fieldName": "avg_net_sales",
+                    "format": {
+                      "abbreviation": "none",
+                      "currencyCode": "USD",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-currency"
+                    },
+                    "displayName": "Avg net sales"
+                  },
+                  {
+                    "fieldName": "avg_discount_per_ticket",
+                    "format": {
+                      "abbreviation": "none",
+                      "currencyCode": "USD",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-currency"
+                    },
+                    "displayName": "Avg discount per ticket"
+                  },
+                  {
+                    "fieldName": "breakeven_new_c25",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "displayName": "Break-even (25%)"
+                  },
+                  {
+                    "fieldName": "breakeven_new_c30",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "displayName": "Break-even (30%)"
+                  },
+                  {
+                    "fieldName": "breakeven_new_c35",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "displayName": "Break-even (35%)"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "breakeven_note",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "Break-even assumes product cost of 25%, 30% or 35% of sales (cost is not in the data). It counts only the explicit discount, not cannibalization of full-price sales. First and last months of each product are partial. Bueno Burger Combo (NR) sells at a constant low rate over the whole period and is left out of the take-rate chart."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 20,
+            "width": 12,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "9b489c83",
+      "displayName": "Where it matters",
+      "layout": [
+        {
+          "widget": {
+            "name": "store_concentration_line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "d7153842",
+                  "fields": [
+                    {
+                      "name": "rango",
+                      "expression": "`rango`"
+                    },
+                    {
+                      "name": "descuento_acumulado",
+                      "expression": "`descuento_acumulado`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "The top 30 of 119 stores account for 40% of discount dollars; the top 10 account for 17% (Apr-Sep 2026)"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "rango",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Stores ranked by discount dollars"
+                  },
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descuento_acumulado",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Cumulative share of discount"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 0,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "store_mix_stack",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "34bc5bdd",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    },
+                    {
+                      "name": "sum(promocional)",
+                      "expression": "SUM(`promocional`)"
+                    },
+                    {
+                      "name": "sum(mitad)",
+                      "expression": "SUM(`mitad`)"
+                    },
+                    {
+                      "name": "sum(cortesia)",
+                      "expression": "SUM(`cortesia`)"
+                    },
+                    {
+                      "name": "sum(otro)",
+                      "expression": "SUM(`otro`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Store 7584 stands out: complimentary tickets push its discount to 12% of gross sales, about 4.7 times the median (Apr-Sep 2026)"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688",
+                  "#FFC107",
+                  "#FF7F50",
+                  "#9E9E9E"
+                ],
+                "layout": "stack"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "store",
+                  "axis": {
+                    "hideGrid": true,
+                    "labelAngle": 90,
+                    "title": "Store"
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Discount dollars"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(promocional)",
+                      "displayName": "Promotional"
+                    },
+                    {
+                      "fieldName": "sum(mitad)",
+                      "displayName": "Half-price"
+                    },
+                    {
+                      "fieldName": "sum(cortesia)",
+                      "displayName": "Complimentary"
+                    },
+                    {
+                      "fieldName": "sum(otro)",
+                      "displayName": "Other"
+                    }
+                  ],
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "store_note",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "Apr-Sep 2026, 119 stores. Stores are anonymized IDs."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 29,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "store_depth_scatter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "d7153842",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    },
+                    {
+                      "name": "venta_neta",
+                      "expression": "`venta_neta`"
+                    },
+                    {
+                      "name": "descuento_sobre_bruto",
+                      "expression": "`descuento_sobre_bruto`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "80% of stores discount between 1.6% and 4.0% of gross sales; the highest store reaches 12.3% (Apr-Sep 2026)"
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  "#009688"
+                ]
+              },
+              "widgetType": "scatter",
+              "encodings": {
+                "x": {
+                  "fieldName": "venta_neta",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Net sales (Apr-Sep 2026)"
+                  },
+                  "format": {
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descuento_sobre_bruto",
+                  "axis": {
+                    "hideGrid": true,
+                    "title": "Discount as % of gross sales"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "domain": {
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "show": false
+                },
+                "extra": [
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 24,
+            "width": 12,
+            "height": 5
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "ddf1c1e6",
+      "displayName": "Decision",
+      "layout": [
+        {
+          "widget": {
+            "name": "decision_note",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "Break-even figures assume a 30% margin and count only the explicit discount, not cannibalization. Marketplace finding is a cross-section of 106 stores, not a causal estimate."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "decision_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fdf9af9f",
+                  "fields": [
+                    {
+                      "name": "promotion",
+                      "expression": "`promotion`"
+                    },
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
+                    },
+                    {
+                      "name": "evidence",
+                      "expression": "`evidence`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Promotion decisions"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "promotion",
+                    "displayName": "Promotion"
+                  },
+                  {
+                    "fieldName": "decision",
+                    "displayName": "Decision",
+                    "style": {
+                      "foreground": "#9E9E9E",
+                      "rules": [
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Keep / bring back"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#4CAF50"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Keep, with a holdout"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#4CAF50"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Remove"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#F44336"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Do not repeat as is"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#F44336"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Control"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#FFC107"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Audit"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#FFC107"
+                        },
+                        {
+                          "condition": {
+                            "operand": {
+                              "type": "data-value",
+                              "value": "Do not blame marketplace"
+                            },
+                            "operator": "="
+                          },
+                          "foreground": "#9E9E9E"
+                        }
+                      ],
+                      "type": "basic"
+                    }
+                  },
+                  {
+                    "fieldName": "evidence",
+                    "displayName": "Evidence"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 10
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}

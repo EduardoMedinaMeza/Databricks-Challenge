@@ -1,15 +1,15 @@
-# Databricks job: bronze → silver → gold → validación
-# Las rutas son relativas a este archivo (resources/jobs/) y van sin extensión, como aparecen en el Git folder.
-# Si algún día se despliega con un bundle, hay que agregarles la extensión que tengan en el repo (.py, .sql o .ipynb).
+# Databricks job: bronze → silver → gold → promotions layer, with quality checks.
+# Paths are relative to this file (resources/jobs/) and have no extension, as they appear in the Git folder.
+# To deploy this file with a bundle, add each file's extension in the repo (.py, .sql or .ipynb).
 
 resources:
   jobs:
-    taco_bueno_daily:
-      name: taco_bueno_daily
-      description: "Pipeline medallion de ventas: CSV → bronze → silver → gold, con materialized view y validación de calidad al final."
+    daily:
+      name: daily
+      description: "Medallion sales pipeline: CSV → bronze → silver → gold, plus a promotions gold layer, with materialized views and data quality checks."
       max_concurrent_runs: 1
 
-      # Diario a las 6:00, en pausa: el extracto es histórico, así que el horario queda definido pero no corre solo.
+      # Daily at 6:00, paused: the extract is historical, so the schedule is defined but never triggers a run.
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: America/Mexico_City
@@ -78,7 +78,8 @@ resources:
           notebook_task:
             notebook_path: ../../src/transformations/03_gold/03_01_gold_ventas
 
-        # Las materialized views se crean desde un SQL warehouse, no desde el cómputo serverless de los notebooks.
+        # Materialized views are created from a SQL warehouse, not from the notebooks' serverless compute.
+        # warehouse_id is the warehouse ID only: the last part of its HTTP path.
         - task_key: gold_mv_dia_tienda
           depends_on:
             - task_key: gold_ventas
@@ -86,12 +87,80 @@ resources:
           min_retry_interval_millis: 60000
           notebook_task:
             notebook_path: ../../src/transformations/03_gold/03_02_MV_Dia_Tienda
-            warehouse_id: /sql/1.0/warehouses/c99a16cf66925003
+            warehouse_id: c99a16cf66925003
 
-        # Sin reintentos: si los datos no cuadran, volver a correr no arregla nada.
+        # No retries: if the data does not reconcile, running it again will not fix it.
         - task_key: validacion
           depends_on:
             - task_key: gold_ventas
           max_retries: 0
           notebook_task:
             notebook_path: ../../src/validations/01_01_validation
+
+        # Promotions layer: gold tables built on gold_ventas. They are materialized views, so they run on the SQL warehouse.
+        - task_key: promo_regimen_tienda
+          depends_on:
+            - task_key: gold_ventas
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_04_gold_regimen_tienda
+            warehouse_id: c99a16cf66925003
+
+        - task_key: promo_orders
+          depends_on:
+            - task_key: promo_regimen_tienda
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_05_gold_orders
+            warehouse_id: c99a16cf66925003
+
+        - task_key: promo_store_day
+          depends_on:
+            - task_key: promo_orders
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_06_gold_promo_store_day
+            warehouse_id: c99a16cf66925003
+
+        - task_key: promo_item_store_day
+          depends_on:
+            - task_key: promo_orders
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_07_gold_promo_item_store_day
+            warehouse_id: c99a16cf66925003
+
+        - task_key: promo_catalog
+          depends_on:
+            - task_key: promo_item_store_day
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_08_gold_promo_catalog
+            warehouse_id: c99a16cf66925003
+
+        # Reads gold_promo_item_store_day and gold_promo_store_day, so it waits for both.
+        - task_key: promo_item_month
+          depends_on:
+            - task_key: promo_item_store_day
+            - task_key: promo_store_day
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_09_gold_promo_item_month
+            warehouse_id: c99a16cf66925003
+
+        # No retries, like validacion: if a check fails, rerunning will not fix it.
+        - task_key: promo_data_health
+          depends_on:
+            - task_key: promo_store_day
+            - task_key: promo_catalog
+            - task_key: promo_item_month
+          max_retries: 0
+          notebook_task:
+            notebook_path: ../../src/transformations/03_gold/03_10_mv_data_health
+            warehouse_id: c99a16cf66925003x
